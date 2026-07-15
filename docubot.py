@@ -10,6 +10,18 @@ Core DocuBot class responsible for:
 import os
 import glob
 
+# Common words that show up in almost every document and don't tell us
+# anything about what the user is actually asking. We ignore these when
+# scoring, so a question like "How do I ..." doesn't match every document
+# just because of the words "how" and "do".
+STOP_WORDS = {
+    "a", "an", "the", "is", "are", "was", "were", "be", "been",
+    "do", "does", "did", "how", "what", "where", "which", "who", "when",
+    "i", "you", "it", "this", "that", "in", "on", "of", "to", "for",
+    "and", "or", "as", "at", "by", "from", "with", "if", "not",
+}
+
+
 class DocuBot:
     def __init__(self, docs_folder="docs", llm_client=None):
         """
@@ -22,8 +34,13 @@ class DocuBot:
         # Load documents into memory
         self.documents = self.load_documents()  # List of (filename, text)
 
+        # Split documents into smaller paragraph sized chunks. Retrieval
+        # works over these chunks instead of whole documents, so answers
+        # stay short and focused.
+        self.chunks = self.chunk_documents(self.documents)  # List of (filename, chunk_text)
+
         # Build a retrieval index (implemented in Phase 1)
-        self.index = self.build_index(self.documents)
+        self.index = self.build_index(self.chunks)
 
     # -----------------------------------------------------------
     # Document Loading
@@ -45,6 +62,41 @@ class DocuBot:
         return docs
 
     # -----------------------------------------------------------
+    # Chunking (Phase 3)
+    # -----------------------------------------------------------
+
+    def chunk_documents(self, documents, max_chunk_chars=500):
+        """
+        Splits each document into smaller pieces so retrieval can return
+        a focused paragraph instead of an entire file.
+
+        Strategy:
+        - First split each document on blank lines (paragraph breaks).
+        - If a paragraph is still very long, cut it into fixed size
+          pieces of max_chunk_chars characters.
+
+        Returns a list of (filename, chunk_text) tuples.
+        """
+        chunks = []
+        for filename, text in documents:
+            paragraphs = text.split("\n\n")
+            for paragraph in paragraphs:
+                paragraph = paragraph.strip()
+                if paragraph == "":
+                    continue
+
+                if len(paragraph) <= max_chunk_chars:
+                    chunks.append((filename, paragraph))
+                else:
+                    start = 0
+                    while start < len(paragraph):
+                        piece = paragraph[start:start + max_chunk_chars]
+                        chunks.append((filename, piece))
+                        start += max_chunk_chars
+
+        return chunks
+
+    # -----------------------------------------------------------
     # Index Construction (Phase 1)
     # -----------------------------------------------------------
 
@@ -64,7 +116,16 @@ class DocuBot:
         ignore punctuation if needed.
         """
         index = {}
-        # TODO: implement simple indexing
+        for filename, text in documents:
+            words = text.lower().split()
+            for word in words:
+                cleaned = word.strip(".,!?:;()[]{}\"'`")
+                if cleaned == "":
+                    continue
+                if cleaned not in index:
+                    index[cleaned] = []
+                if filename not in index[cleaned]:
+                    index[cleaned].append(filename)
         return index
 
     # -----------------------------------------------------------
@@ -81,8 +142,17 @@ class DocuBot:
         - Count how many appear in the text
         - Return the count as the score
         """
-        # TODO: implement scoring
-        return 0
+        query_words = query.lower().split()
+        text_lower = text.lower()
+
+        score = 0
+        for word in query_words:
+            cleaned = word.strip(".,!?:;()[]{}\"'`")
+            if cleaned == "" or cleaned in STOP_WORDS:
+                continue
+            score += text_lower.count(cleaned)
+
+        return score
 
     def retrieve(self, query, top_k=3):
         """
@@ -91,8 +161,15 @@ class DocuBot:
 
         Return a list of (filename, text) sorted by score descending.
         """
-        results = []
-        # TODO: implement retrieval logic
+        scored_documents = []
+        for filename, text in self.chunks:
+            score = self.score_document(query, text)
+            if score > 0:
+                scored_documents.append((score, filename, text))
+
+        scored_documents.sort(key=lambda item: item[0], reverse=True)
+
+        results = [(filename, text) for score, filename, text in scored_documents]
         return results[:top_k]
 
     # -----------------------------------------------------------

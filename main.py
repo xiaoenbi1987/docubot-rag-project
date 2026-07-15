@@ -7,6 +7,9 @@ Supports three modes:
 3. RAG: retrieval plus LLM generation (Phase 2)
 """
 
+import sys
+sys.stdout.reconfigure(encoding="utf-8")
+
 from dotenv import load_dotenv
 load_dotenv()
 
